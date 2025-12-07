@@ -1,0 +1,23 @@
+
+Subject: Stride Labs HackForward 2025 — Submission: Pavan Yadav
+
+Hello Stride Labs Team,
+
+Please find my Round 2 submission:
+
+Project: Advanced Emissions Dashboard — Interactive visualization + chat assistant
+Live Demo: <LIVE_LINK>
+GitHub Repo: <GIT_REPO>
+
+What I built:
+- Interactive Streamlit dashboard showing emissions by country, sector, and year with Plotly visualizations.
+- Integrated chat assistant (local / optional OpenAI + SerpAPI)
+- CSV export, auto-generated insights, Dockerfile/Procfile ready
+
+How to run locally:
+1. Clone the repo.
+2. Install dependencies: pip install -r requirements.txt
+3. Run: streamlit run src/app.py
+
+Regards,
+Pavan Yadav
