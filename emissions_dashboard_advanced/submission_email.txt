@@ -1,11 +1,9 @@
 
-Subject: Stride Labs HackForward 2025 — Submission: Pavan Yadav
+Subject: Stride Labs ï¿½ Submission: Pavan Yadav
 
 Hello Stride Labs Team,
 
-Please find my Round 2 submission:
-
-Project: Advanced Emissions Dashboard — Interactive visualization + chat assistant
+Project: Advanced Emissions Dashboard ï¿½ Interactive visualization + chat assistant
 Live Demo: <LIVE_LINK>
 GitHub Repo: <GIT_REPO>
 
@@ -20,4 +18,3 @@ How to run locally:
 3. Run: streamlit run src/app.py
 
 Regards,
-Pavan Yadav

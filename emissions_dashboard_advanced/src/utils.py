@@ -1,140 +1,98 @@
 # utils.py
-import os
 import pandas as pd
-import requests
+from sklearn.ensemble import IsolationForest
+import os
 
-# ------------------------
-# --- Data Loading ---
-# ------------------------
-
-BASE_DIR = os.path.dirname(__file__)
-SAMPLE_CSV = os.path.join(BASE_DIR, "data", "emissions_sample.csv")
-FULL_CSV   = os.path.join(BASE_DIR, "data", "owid-co2-data.csv")
-
-def load_data(path=None):
+# ----------------- DATA LOADER -----------------
+def ensure_df(sample=True):
     """
-    Load emissions data. Automatically falls back to OWID dataset if sample CSV missing.
+    Load emissions dataset.
+    sample=True → loads 'emissions_sample.csv'
+    sample=False → loads 'owid-co2-data.csv'
     """
-    if path is None:
-        if os.path.exists(SAMPLE_CSV):
-            path = SAMPLE_CSV
-        elif os.path.exists(FULL_CSV):
-            path = FULL_CSV
-        else:
-            raise FileNotFoundError("Neither sample nor OWID CSV dataset found!")
+    if sample:
+        path = r"E:\emissions_dashboard_project_polished\emissions_dashboard_advanced\data\emissions_sample.csv"
+    else:
+        path = r"E:\emissions_dashboard_project_polished\emissions_dashboard_advanced\data\owid-co2-data.csv"
 
+    if not os.path.exists(path):
+        raise FileNotFoundError("Dataset not found: " + path)
+    
     df = pd.read_csv(path)
-
-    # Ensure required columns exist
-    required_cols = ['country', 'year', 'emissions_mt']
-    for col in required_cols:
-        if col not in df.columns:
-            raise Exception(f"Dataset missing required column: {col}")
-
-    # Add default 'sector' column if missing
-    if 'sector' not in df.columns:
-        df['sector'] = 'All'
-
-    # Ensure types
-    df['year'] = pd.to_numeric(df['year'], errors='coerce')
-    df['emissions_mt'] = pd.to_numeric(df['emissions_mt'], errors='coerce')
-    df.dropna(subset=['year', 'emissions_mt'], inplace=True)
-
     return df
 
-# ------------------------
-# --- Data Insights ---
-# ------------------------
-
-def query_data_insights(df, question=None):
+# ----------------- DATA PREPROCESS -----------------
+def prepare_sector_melt(df):
     """
-    Return insights or answer simple questions about emissions data.
+    Ensure data has proper format: country, year, sector, emissions_mt
+    Automatically detects wide or long format.
     """
-    if df.empty:
-        return ["No data available for the selected filters."]
+    # Check if already in long format
+    if set(['country','year','sector','emissions_mt']).issubset(df.columns):
+        return df.copy()
+    
+    # Detect wide format (multiple sectors or emission columns)
+    id_vars = ['country','year']
+    value_vars = [c for c in df.columns if c not in id_vars]
+    df_melt = df.melt(id_vars=id_vars, value_vars=value_vars,
+                      var_name='sector', value_name='emissions_mt')
+    return df_melt
 
-    # General summary if no question
-    if question is None:
-        total = df['emissions_mt'].sum()
-        top_country = df.groupby('country')['emissions_mt'].sum().idxmax()
-        top_sector = df.groupby('sector')['emissions_mt'].sum().idxmax()
-        return [
-            f"Total emissions in selected filters: {total:.2f} mt",
-            f"Top country: {top_country}",
-            f"Top sector: {top_sector}"
-        ]
+# ----------------- SIMPLE SQL QUERY -----------------
+def query_sql(df, sql_query):
+    """
+    Execute simple SQL-like queries using pandas eval/query.
+    Only supports 'select * where ...' format.
+    """
+    sql_query = sql_query.lower().strip()
+    if sql_query.startswith("select * where"):
+        cond = sql_query.replace("select * where", "").strip()
+        try:
+            result = df.query(cond)
+            return result
+        except Exception as e:
+            raise ValueError("SQL query failed: " + str(e))
+    else:
+        raise ValueError("Only 'SELECT * WHERE ...' queries are supported")
 
-    q = question.lower()
+# ----------------- RETRIEVER CLASS -----------------
+class Retriever:
+    """
+    Simple keyword matching retriever from dataset strings.
+    Each row is a string in 'data_list'.
+    Returns topk matches based on substring match count.
+    """
+    def __init__(self, data_list):
+        self.data_list = data_list
 
-    # Sector question
-    if "sector" in q and ("most" in q or "highest" in q):
-        top = df.groupby('sector')['emissions_mt'].sum().idxmax()
-        val = df.groupby('sector')['emissions_mt'].sum().max()
-        return f"The top sector is {top} with {val:.2f} mt"
+    def query(self, text, topk=3):
+        scores = []
+        for row in self.data_list:
+            score = sum([1 for w in text.lower().split() if w in row.lower()])
+            if score > 0:
+                scores.append((row, score))
+        scores = sorted(scores, key=lambda x: x[1], reverse=True)
+        return scores[:topk] if scores else []
 
-    # Country question
-    if "country" in q and ("most" in q or "highest" in q):
-        top = df.groupby('country')['emissions_mt'].sum().idxmax()
-        val = df.groupby('country')['emissions_mt'].sum().max()
-        return f"The top country is {top} with {val:.2f} mt"
-
-    # Trend question
-    if any(k in q for k in ["trend", "increase", "decrease"]):
-        yearly = df.groupby('year')['emissions_mt'].sum().sort_index()
-        first, last = yearly.iloc[0], yearly.iloc[-1]
-        pct = ((last - first) / first) * 100 if first != 0 else 0
-        direction = "increasing" if pct > 0 else "decreasing" if pct < 0 else "stable"
-        return f"Emissions trend over selected years is {direction}: {first:.2f} → {last:.2f} mt ({pct:.1f}% change)"
-
-    # Country + sector specific
+# ----------------- ANOMALY DETECTION -----------------
+def detect_anomalies(df):
+    """
+    Anomaly detection per country using IsolationForest on emissions_mt.
+    Returns list of dicts: {'country':..., 'anomalies':[years]}
+    """
+    anomalies_list = []
     for country in df['country'].unique():
-        if country.lower() in q and "sector" in q:
-            by_sector = df[df['country']==country].groupby('sector')['emissions_mt'].sum()
-            top = by_sector.idxmax()
-            val = by_sector.max()
-            return f"In {country}, top sector is {top} with {val:.2f} mt"
-
-    # Fallback
-    total = df['emissions_mt'].sum()
-    top_country = df.groupby('country')['emissions_mt'].sum().idxmax()
-    top_sector = df.groupby('sector')['emissions_mt'].sum().idxmax()
-    return f"Total: {total:.2f} mt | Top country: {top_country} | Top sector: {top_sector}"
-
-# ------------------------
-# --- Web Helpers ---
-# ------------------------
-
-def serpapi_search(query, serpapi_key, num=3):
-    if not serpapi_key:
-        return []
-    params = {"q": query, "api_key": serpapi_key, "engine": "google", "num": num}
-    resp = requests.get("https://serpapi.com/search", params=params, timeout=10)
-    data = resp.json()
-    results = []
-    for item in data.get("organic_results", [])[:num]:
-        results.append({
-            "title": item.get("title"),
-            "link": item.get("link"),
-            "snippet": item.get("snippet","")[:300]
-        })
-    return results
-
-def openai_chat_completion(prompt, openai_key, model="gpt-4o-mini"):
-    try:
-        import openai
-    except Exception:
-        return "(OpenAI package not installed)"
-    openai.api_key = openai_key
-    try:
-        resp = openai.ChatCompletion.create(
-            model=model,
-            messages=[
-                {"role":"system","content":"You are a helpful assistant for an emissions dashboard."},
-                {"role":"user","content":prompt}
-            ],
-            max_tokens=500,
-            temperature=0.2
-        )
-        return resp['choices'][0]['message']['content'].strip()
-    except Exception as e:
-        return f"(OpenAI request failed: {e})"
+        sub = df[df['country'] == country]
+        if len(sub) < 2:
+            continue
+        try:
+            X = sub[['emissions_mt']].fillna(0)
+            clf = IsolationForest(contamination=0.1, random_state=42)
+            clf.fit(X)
+            preds = clf.predict(X)
+            anomaly_years = sub['year'].iloc[preds == -1].tolist()
+            if anomaly_years:
+                anomalies_list.append({'country': country, 'anomalies': anomaly_years})
+        except Exception:
+            continue
+    return anomalies_list
